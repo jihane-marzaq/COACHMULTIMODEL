@@ -1,0 +1,41 @@
+version: '3.8'
+
+services:
+  mongodb:
+    image: mongo:latest
+    container_name: interview-prep-mongodb
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb_data:/data/db
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: password
+    networks:
+      - interview-prep-network
+
+  backend:
+    build: ./backend
+    container_name: interview-prep-backend
+    ports:
+      - "5000:5000"
+    environment:
+      NODE_ENV: development
+      MONGODB_URI: mongodb://admin:password@mongodb:27017/interview-prep
+      JWT_SECRET: your_super_secret_jwt_key_change_this_in_production_12345
+      JWT_EXPIRE: 7d
+    depends_on:
+      - mongodb
+    volumes:
+      - ./backend:/app
+      - ./backend/node_modules:/app/node_modules
+    networks:
+      - interview-prep-network
+    command: npm run dev
+
+volumes:
+  mongodb_data:
+
+networks:
+  interview-prep-network:
+    driver: bridge
