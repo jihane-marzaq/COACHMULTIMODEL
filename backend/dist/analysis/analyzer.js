@@ -1,5 +1,6 @@
+import path from 'path';
 import { analyzeAudio } from './audioAnalysis';
-import { analyzeVideo } from './videoAnalysis';
+import { analyzeVideoPosture } from './videoAnalysis';
 export const performAnalysis = async (input) => {
     const { mediaType, mediaPath, duration } = input;
     // =========================
@@ -13,26 +14,41 @@ export const performAnalysis = async (input) => {
             speakingPace: audio.speakingPace,
             hesitations: audio.hesitationCount,
             confidence: audio.confidence,
-            feedback: audio.feedback
+            feedback: audio.feedback,
         };
     }
     // =========================
-    // VIDEO
+    // VIDEO — appel FastAPI réel
     // =========================
     const audio = await analyzeAudio(mediaPath, duration);
-    const video = await analyzeVideo(mediaPath, duration);
-    const videoScore = video.videoScore ?? 7;
-    const postureScore = video.posture === 'excellent' ? 9 : 7;
-    const overallScore = (audio.voiceScore + videoScore + postureScore) / 3;
+    let postureAnalysis = undefined;
+    let videoScore = 7;
+    try {
+        const fullVideoPath = path.join(process.cwd(), 'uploads', mediaPath);
+        const posture = await analyzeVideoPosture(fullVideoPath);
+        postureAnalysis = {
+            postureScore: posture.avg_posture_score,
+            dominantPosture: posture.dominant_label,
+            confidence: Math.round(posture.avg_confidence * 100),
+            feedback: posture.feedback,
+            framesAnalyzed: posture.frames_analyzed,
+            probabilities: posture.avg_probabilities,
+        };
+        videoScore = Math.round(posture.avg_posture_score / 10);
+    }
+    catch (err) {
+        console.error('Posture analysis failed (using default):', err);
+    }
+    const overallScore = Math.round((audio.voiceScore + videoScore) / 2);
     return {
         overallScore,
         voiceScore: audio.voiceScore,
         videoScore,
         speakingPace: audio.speakingPace,
         hesitations: audio.hesitationCount,
-        eyeContact: video.eyeContact,
         confidence: audio.confidence,
-        feedback: [...audio.feedback, ...video.feedback].slice(0, 5)
+        feedback: [...audio.feedback, postureAnalysis?.feedback || ''].filter(Boolean).slice(0, 5),
+        postureAnalysis,
     };
 };
 //# sourceMappingURL=analyzer.js.map

@@ -1,6 +1,7 @@
 import { createSession, getUserSessions, getSessionById, deleteSession, getSessionStats, } from '../services/sessionService';
 import fs from 'fs/promises';
 import path from 'path';
+import { analyzeVideoPosture } from '../analysis/videoAnalysis';
 export const uploadSession = async (req, res) => {
     try {
         console.log('Upload request received');
@@ -10,22 +11,43 @@ export const uploadSession = async (req, res) => {
         const { title, description, mediaType, duration } = req.body;
         const file = req.file;
         if (!file) {
-            console.error('No file provided');
             return res.status(400).json({ message: 'Missing required field: file' });
         }
         if (!mediaType) {
-            console.error('No mediaType provided');
             return res.status(400).json({ message: 'Missing required field: mediaType' });
         }
         if (!['audio', 'video'].includes(mediaType)) {
             return res.status(400).json({ message: 'Invalid media type' });
         }
-        console.log('Creating session...');
+        // Analyse posture si c'est une vidéo
+        let postureAnalysis = null;
+        if (mediaType === 'video') {
+            try {
+                console.log('Analyse posture en cours...');
+                const uploadsDir = path.join(process.cwd(), 'uploads');
+                const videoPath = path.join(uploadsDir, file.filename);
+                const result = await analyzeVideoPosture(videoPath);
+                postureAnalysis = {
+                    postureScore: result.avg_posture_score,
+                    dominantPosture: result.dominant_label,
+                    confidence: Math.round(result.avg_confidence * 100),
+                    feedback: result.feedback,
+                    framesAnalyzed: result.frames_analyzed,
+                    probabilities: result.avg_probabilities,
+                };
+                console.log('Posture analysée:', postureAnalysis);
+            }
+            catch (err) {
+                console.error('Erreur analyse posture (non bloquant):', err);
+                // On continue même si l'analyse échoue
+            }
+        }
         const session = await createSession(req.userId || '', title || `${mediaType} Interview`, description || '', mediaType, file.filename, parseInt(duration) || 0);
         console.log('Session created successfully:', session._id);
         res.status(201).json({
             success: true,
-            data: session
+            data: session,
+            postureAnalysis, // ← envoyé au frontend
         });
     }
     catch (error) {
@@ -62,7 +84,6 @@ export const removeSession = async (req, res) => {
     try {
         const { sessionId } = req.params;
         const session = await deleteSession(sessionId, req.userId || '');
-        // Remove file
         if (session?.mediaPath) {
             const uploadsDir = path.join(process.cwd(), 'uploads');
             const filePath = path.join(uploadsDir, session.mediaPath);

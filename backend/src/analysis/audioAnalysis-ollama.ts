@@ -16,6 +16,7 @@ interface AudioAnalysisResult {
   confidence: number;
   clarity: number;
   feedback: string[];
+  segments?: { start: number; end: number; label: string }[];
   analysisType: 'ollama' | 'fallback';
 }
 
@@ -157,25 +158,30 @@ const limitTranscript = (transcript: string): string => {
   return normalizeWhitespace(limitedChars);
 };
 
-async function transcribe(mediaPath: string): Promise<string> {
+interface TranscribeResult {
+  text: string;
+  segments: { start: number; end: number; text: string }[];
+}
+
+async function transcribe(mediaPath: string): Promise<TranscribeResult> {
   const absolutePath = toAbsoluteMediaPath(mediaPath);
 
   if (!isFileAvailable(absolutePath)) {
     console.warn(`[audio] Fichier introuvable: ${absolutePath}`);
-    return '';
+    return { text: '', segments: [] };
   }
 
   try {
     const apiKey = process.env.GROQ_API_KEY;
     if (!apiKey) {
       console.warn('[audio] GROQ_API_KEY manquant pour la transcription');
-      return '';
+      return { text: '', segments: [] };
     }
 
     const form = new FormData();
     form.append('model', 'whisper-large-v3');
     form.append('file', fs.createReadStream(absolutePath));
-    form.append('response_format', 'json');
+    form.append('response_format', 'verbose_json');
 
     const response = await axios.post(GROQ_STT_URL, form, {
       headers: {
@@ -186,18 +192,27 @@ async function transcribe(mediaPath: string): Promise<string> {
     });
 
     const text: string = response.data?.text || '';
-    return text;
+    const segments = response.data?.segments || [];
+    return { text, segments };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error('[audio] Echec transcription Groq Whisper:', message);
-    return '';
+    return { text: '', segments: [] };
   }
 }
 
-const buildAudioAnalysisPrompt = (transcript: string, duration: number): string => {
+const buildAudioAnalysisPrompt = (
+  transcript: string,
+  segments: { start: number; end: number; text: string }[],
+  duration: number
+): string => {
   const safeTranscript = transcript.replace(/"/g, '\\"');
   const wordCount = countWords(transcript);
   const roundedDuration = Math.max(0, Math.round(duration));
+
+  const formattedTranscript = segments.length > 0
+    ? segments.map((s) => `[${s.start.toFixed(1)}s - ${s.end.toFixed(1)}s] ${s.text}`).join('\n')
+    : `Transcript: "${safeTranscript}"`;
 
   return [
     'You are an interview voice coach.',
@@ -207,9 +222,11 @@ const buildAudioAnalysisPrompt = (transcript: string, duration: number): string 
     'Use low scores when the answer is too short, vague, or hesitant.',
     `DurationSeconds: ${roundedDuration}`,
     `WordCount: ${wordCount}`,
-    `Transcript: "${safeTranscript}"`,
+    '--- TRANSCRIPT WITH TIMESTAMPS ---',
+    formattedTranscript,
+    '----------------------------------',
     'JSON schema:',
-    '{"voiceScore":0,"speakingPace":"normal","hesitationCount":0,"confidence":0,"clarity":0,"feedback":["","",""]}',
+    '{"voiceScore":0,"speakingPace":"normal","hesitationCount":0,"confidence":0,"clarity":0,"feedback":["","",""],"segments":[{"start":0,"end":5,"label":"strong_answer"}]}',
     'Rules:',
     '- voiceScore: number from 0 to 10',
     '- speakingPace: slow or normal or fast',
@@ -217,6 +234,13 @@ const buildAudioAnalysisPrompt = (transcript: string, duration: number): string 
     '- confidence: integer from 0 to 100',
     '- clarity: integer from 0 to 100',
     '- feedback: exactly 3 strings',
+    '- segments: array of objects representing labeled portions of the audio. Provide accurate start and end timestamps in seconds based on the transcript.',
+    '- segment labels MUST be exactly one of: "too_many_fillers", "strong_answer", "good_example", "needs_improvement".',
+    'Labeling Rules:',
+    '- too_many_fillers: si le segment contient des mots parasites répétés comme "euh", "donc", "genre", "ben"',
+    '- strong_answer: si la réponse est directe, claire et structurée sans hésitation',
+    '- good_example: si le locuteur donne un exemple concret avec "par exemple", "comme", "dans mon cas"',
+    '- needs_improvement: si la réponse est vague, incomplète ou hors sujet'
   ].join('\n');
 };
 
@@ -339,11 +363,16 @@ const normalizeAnalysis = (
     confidence: Math.round(clamp(toFiniteNumber(data.confidence, heuristic.confidence), 0, 100)),
     clarity: Math.round(clamp(toFiniteNumber(data.clarity, heuristic.clarity), 0, 100)),
     feedback: feedback.length === 3 ? feedback : heuristic.feedback,
+    segments: Array.isArray(data.segments) ? (data.segments as any) : [],
     analysisType: 'ollama',
   };
 };
 
-async function analyzeWithOllama(transcript: string, duration: number): Promise<AudioAnalysisResult> {
+async function analyzeWithOllama(
+  transcript: string,
+  segments: { start: number; end: number; text: string }[],
+  duration: number
+): Promise<AudioAnalysisResult> {
   const limitedTranscript = limitTranscript(transcript);
 
   try {
@@ -365,18 +394,18 @@ async function analyzeWithOllama(transcript: string, duration: number): Promise<
           },
           {
             role: 'user',
-            content: buildAudioAnalysisPrompt(limitedTranscript, duration),
+            content: buildAudioAnalysisPrompt(limitedTranscript, segments, duration),
           },
         ],
         temperature: 0,
-        max_tokens: 300,
+        max_tokens: 800,
       },
       {
         headers: {
           Authorization: `Bearer ${apiKey}`,
           'Content-Type': 'application/json',
         },
-        timeout: 12000,
+        timeout: 15000,
       }
     );
 
@@ -390,45 +419,27 @@ async function analyzeWithOllama(transcript: string, duration: number): Promise<
     return normalizeAnalysis(parsed, limitedTranscript, duration);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    console.warn('[audio] Fallback heuristique apres erreur Groq:', message);
-    return buildHeuristicAnalysis(limitedTranscript, duration);
+    throw new Error(`[audio] Groq analysis failed: ${message}`);
   }
 }
 
 export const analyzeAudio = async (mediaPath: string, duration: number) => {
-  try {
-    const rawTranscript = await transcribe(mediaPath);
-    const transcript = limitTranscript(rawTranscript);
+  const { text: rawTranscript, segments: rawSegments } = await transcribe(mediaPath);
+  const transcript = limitTranscript(rawTranscript);
 
-    if (transcript) {
-      await renderTranscriptShowcase(transcript);
-    }
-
-    if (!transcript) {
-      const fallback = buildHeuristicAnalysis('', duration);
-      return {
-        ...fallback,
-        transcript: '',
-        hesitations: fallback.hesitationCount,
-      };
-    }
-
-    const analysis = await analyzeWithOllama(transcript, duration);
-
-    return {
-      ...analysis,
-      transcript,
-      hesitations: analysis.hesitationCount,
-    };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    console.error('[audio] Erreur globale analyseAudio:', message);
-
-    const fallback = buildHeuristicAnalysis('', duration);
-    return {
-      ...fallback,
-      transcript: '',
-      hesitations: fallback.hesitationCount,
-    };
+  if (transcript) {
+    await renderTranscriptShowcase(transcript);
   }
+
+  if (!transcript) {
+    throw new Error('[audio] Empty transcript from Groq Whisper. Analysis aborted.');
+  }
+
+  const analysis = await analyzeWithOllama(transcript, rawSegments, duration);
+
+  return {
+    ...analysis,
+    transcript,
+    hesitations: analysis.hesitationCount,
+  };
 };

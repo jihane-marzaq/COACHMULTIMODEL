@@ -1,5 +1,6 @@
+import path from 'path';
 import { analyzeAudio } from './audioAnalysis';
-import { analyzeVideo } from './videoAnalysis';
+import { analyzeVideoPosture, PostureResult } from './videoAnalysis';
 
 export interface AnalysisInput {
   mediaType: 'audio' | 'video';
@@ -16,6 +17,15 @@ export interface AnalysisOutput {
   eyeContact?: 'poor' | 'average' | 'good' | 'excellent';
   confidence: number;
   feedback: string[];
+  postureAnalysis?: {
+    postureScore: number;
+    dominantPosture: string;
+    confidence: number;
+    feedback: string;
+    framesAnalyzed: number;
+    probabilities: PostureResult['avg_probabilities'];
+  };
+  segments?: { start: number; end: number; label: string }[];
 }
 
 export const performAnalysis = async (
@@ -35,30 +45,47 @@ export const performAnalysis = async (
       speakingPace: audio.speakingPace,
       hesitations: audio.hesitationCount,
       confidence: audio.confidence,
-      feedback: audio.feedback
+      feedback: audio.feedback,
+      segments: audio.segments,
     };
   }
 
   // =========================
-  // VIDEO
+  // VIDEO — appel FastAPI réel
   // =========================
   const audio = await analyzeAudio(mediaPath, duration);
-  const video = await analyzeVideo(mediaPath, duration);
 
-  const videoScore = video.videoScore ?? 7;
-  const postureScore = video.posture === 'excellent' ? 9 : 7;
+  let postureAnalysis = undefined;
+  let videoScore: number | undefined = undefined;
 
-  const overallScore =
-    (audio.voiceScore + videoScore + postureScore) / 3;
+  try {
+    const fullVideoPath = path.join(process.cwd(), 'uploads', mediaPath);
+    const posture = await analyzeVideoPosture(fullVideoPath);
+    postureAnalysis = {
+      postureScore: posture.avg_posture_score,
+      dominantPosture: posture.dominant_label,
+      confidence: Math.round(posture.avg_confidence * 100),
+      feedback: posture.feedback,
+      framesAnalyzed: posture.frames_analyzed,
+      probabilities: posture.avg_probabilities,
+    };
+    videoScore = Math.round(posture.avg_posture_score / 10);
+  } catch (err) {
+    console.error('Posture analysis failed (no fallback score):', err);
+  }
+
+  const overallScore = typeof videoScore === 'number'
+    ? Math.round((audio.voiceScore + videoScore) / 2)
+    : Math.round(audio.voiceScore);
 
   return {
     overallScore,
     voiceScore: audio.voiceScore,
-    videoScore,
+    ...(typeof videoScore === 'number' ? { videoScore } : {}),
     speakingPace: audio.speakingPace,
     hesitations: audio.hesitationCount,
-    eyeContact: video.eyeContact,
     confidence: audio.confidence,
-    feedback: [...audio.feedback, ...video.feedback].slice(0, 5)
+    feedback: [...audio.feedback, postureAnalysis?.feedback || ''].filter(Boolean).slice(0, 5),
+    postureAnalysis,
   };
 };

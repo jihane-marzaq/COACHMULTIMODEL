@@ -9,6 +9,7 @@ interface IAnalysisResult {
   eyeContact?: 'poor' | 'average' | 'good' | 'excellent';
   confidence: number;
   feedback: string[];
+  segments?: { start: number; end: number; label: string }[];
 }
 
 export interface ISession {
@@ -22,6 +23,9 @@ export interface ISession {
   duration: number;
   analysisResult: IAnalysisResult;
   status: 'processing' | 'completed' | 'failed';
+  parentSessionId?: string;
+  subSessions?: string[];
+  isParent?: boolean;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -65,6 +69,11 @@ const analysisResultSchema = new mongoose.Schema({
     max: 100,
   },
   feedback: [String],
+  segments: [{
+    start: Number,
+    end: Number,
+    label: String
+  }]
 }, { _id: false });
 
 const sessionSchema = new mongoose.Schema<ISession>(
@@ -107,6 +116,19 @@ const sessionSchema = new mongoose.Schema<ISession>(
       type: String,
       enum: ['processing', 'completed', 'failed'],
       default: 'completed',
+    },
+    parentSessionId: {
+      type: String,
+      default: null,
+      index: true,
+    },
+    subSessions: [{
+      type: String,
+      default: [],
+    }],
+    isParent: {
+      type: Boolean,
+      default: false,
     },
   },
   {
