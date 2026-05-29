@@ -1,8 +1,8 @@
-﻿# RAPPORT COMPLET - PrepInterview
+# RAPPORT COMPLET - Aura
 
 ## 1. Vue D'ensemble
 
-**PrepInterview** est une application web de preparation aux entretiens qui permet :
+**Aura** est une application web de preparation aux entretiens qui permet :
 - d'enregistrer une reponse audio ou video
 - de transcrire l'audio localement avec `Whisper.cpp`
 - d'analyser la reponse avec `Ollama` et le modele `phi`
@@ -156,7 +156,7 @@ POST /api/chat
 {
   "success": true,
   "data": {
-    "reply": "👉 Conseil: Structure ta presentation en 3 blocs.\n👉 Exemple: Je suis etudiant en informatique...",
+    "reply": "?? Conseil: Structure ta presentation en 3 blocs.\n?? Exemple: Je suis etudiant en informatique...",
     "source": "ollama"
   }
 }
@@ -166,8 +166,8 @@ POST /api/chat
 - une seule reponse claire
 - maximum 5 lignes
 - format :
-  - `👉 Conseil:`
-  - `👉 Exemple:`
+  - `?? Conseil:`
+  - `?? Exemple:`
 - domaine :
   - entretien de stage
   - presentation orale
@@ -188,10 +188,10 @@ Le chatbot a ete ameliore pour la demo :
 Le backend affiche maintenant un effet visuel lors de l'analyse audio :
 
 ```text
-🎙️ TRANSCRIPTION EN TEMPS REEL:
+??? TRANSCRIPTION EN TEMPS REEL:
 Bonjour je m'appelle ...
 
-🧠 ANALYSE EN COURS...
+?? ANALYSE EN COURS...
 ```
 
 ### Effet implemente
@@ -209,38 +209,38 @@ Bonjour je m'appelle ...
 
 ```text
 frontend/
-├── app/
-│   ├── layout.tsx
-│   ├── page.tsx
-│   ├── record/page.tsx
-│   ├── dashboard/page.tsx
-│   └── auth/
-├── src/
-│   ├── lib/api.ts
-│   ├── context/authStore.ts
-│   └── components/
-│       ├── AuthInitializer.tsx
-│       └── InterviewCoachChat.tsx
++-- app/
+�   +-- layout.tsx
+�   +-- page.tsx
+�   +-- record/page.tsx
+�   +-- dashboard/page.tsx
+�   +-- auth/
++-- src/
+�   +-- lib/api.ts
+�   +-- context/authStore.ts
+�   +-- components/
+�       +-- AuthInitializer.tsx
+�       +-- InterviewCoachChat.tsx
 
 backend/
-├── src/
-│   ├── index.ts
-│   ├── analysis/
-│   │   ├── analyzer.ts
-│   │   ├── audioAnalysis.ts
-│   │   ├── audioAnalysis-ollama.ts
-│   │   └── videoAnalysis.ts
-│   ├── routes/
-│   │   ├── authRoutes.ts
-│   │   ├── sessionRoutes.ts
-│   │   └── chatRoutes.ts
-│   ├── services/
-│   │   ├── authService.ts
-│   │   ├── sessionService.ts
-│   │   └── chatService.ts
-│   ├── controllers/
-│   ├── models/
-│   └── middleware/
++-- src/
+�   +-- index.ts
+�   +-- analysis/
+�   �   +-- analyzer.ts
+�   �   +-- audioAnalysis.ts
+�   �   +-- audioAnalysis-ollama.ts
+�   �   +-- videoAnalysis.ts
+�   +-- routes/
+�   �   +-- authRoutes.ts
+�   �   +-- sessionRoutes.ts
+�   �   +-- chatRoutes.ts
+�   +-- services/
+�   �   +-- authService.ts
+�   �   +-- sessionService.ts
+�   �   +-- chatService.ts
+�   +-- controllers/
+�   +-- models/
+�   +-- middleware/
 ```
 
 ## 12. Endpoints API
@@ -306,7 +306,7 @@ TERMINAL_TYPEWRITER_DELAY_MS=2
 
 ## 16. Conclusion
 
-PrepInterview est maintenant un projet coherent, presentable et oriente demo :
+Aura est maintenant un projet coherent, presentable et oriente demo :
 - IA locale fonctionnelle
 - chatbot coach actif
 - analyse audio avec Whisper.cpp + Ollama

@@ -14,6 +14,17 @@ interface Session {
   title?: string;
   analysisResult: {
     overallScore: number;
+    voiceScore: number;
+    videoScore?: number;
+    postureAnalysis?: {
+      postureScore: number;
+    };
+    presentationAnalysis?: {
+      status: string;
+      score: number;
+    };
+    confidence: number;
+    clarity?: number;
   };
 }
 
@@ -24,6 +35,29 @@ type GroupedItem =
 const normalizeScoreTo100 = (score?: number): number => {
   if (typeof score !== 'number' || !Number.isFinite(score)) return 0;
   return score <= 10 ? Math.round(score * 10) : Math.round(score);
+};
+
+const calculateOverallScore = (s: any): number => {
+  const a = s.analysisResult;
+  if (!a) return 0;
+
+  // If the backend already provided a valid overallScore, use it (normalized to 100)
+  if (typeof a.overallScore === 'number' && a.overallScore > 0) {
+    return normalizeScoreTo100(a.overallScore);
+  }
+
+  // Fallback calculation if overallScore is 0 or missing
+  const voice = normalizeScoreTo100(a.voiceScore);
+  const presentation = a.presentationAnalysis?.status === 'completed' 
+    ? Math.round(a.presentationAnalysis.score * 10) 
+    : voice;
+
+  if (s.mediaType === 'audio') {
+    return (voice + presentation) / 2;
+  } else {
+    const posture = a.postureAnalysis?.postureScore ? Math.round(a.postureAnalysis.postureScore) : voice;
+    return (voice + presentation + posture) / 3;
+  }
 };
 
 export default function DashboardPage() {
@@ -124,7 +158,7 @@ export default function DashboardPage() {
               mediaType: currentGroup[0].mediaType,
               createdAt: currentGroup[currentGroup.length - 1].createdAt,
               sessions: [...currentGroup],
-              overallScore: currentGroup.reduce((acc, s) => acc + normalizeScoreTo100(s.analysisResult?.overallScore), 0) / currentGroup.length
+              overallScore: currentGroup.reduce((acc, s) => acc + calculateOverallScore(s), 0) / currentGroup.length
             });
           }
           currentGroup = [session];
@@ -139,7 +173,7 @@ export default function DashboardPage() {
             mediaType: currentGroup[0].mediaType,
             createdAt: currentGroup[currentGroup.length - 1].createdAt,
             sessions: [...currentGroup],
-            overallScore: currentGroup.reduce((acc, s) => acc + normalizeScoreTo100(s.analysisResult?.overallScore), 0) / currentGroup.length
+            overallScore: currentGroup.reduce((acc, s) => acc + calculateOverallScore(s), 0) / currentGroup.length
           });
           currentGroup = [];
           currentBaseTitle = '';
@@ -156,7 +190,7 @@ export default function DashboardPage() {
         mediaType: currentGroup[0].mediaType,
         createdAt: currentGroup[currentGroup.length - 1].createdAt,
         sessions: [...currentGroup],
-        overallScore: currentGroup.reduce((acc, s) => acc + normalizeScoreTo100(s.analysisResult?.overallScore), 0) / currentGroup.length
+        overallScore: currentGroup.reduce((acc, s) => acc + calculateOverallScore(s), 0) / currentGroup.length
       });
     }
 
@@ -450,7 +484,7 @@ export default function DashboardPage() {
                                   </div>
                                 </div>
                                 <div className="flex items-center gap-3">
-                                  <span className="font-bold text-lg text-white mr-2">{normalizeScoreTo100(session.analysisResult?.overallScore)}</span>
+                                  <span className="font-bold text-lg text-white mr-2">{Math.round(calculateOverallScore(session))}</span>
                                   <button 
                                     onClick={(e) => handleDelete(e, { type: 'session', data: session })}
                                     className="p-2 text-gray-500 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-all"
@@ -470,7 +504,7 @@ export default function DashboardPage() {
                 }
 
                 const session = item.data;
-                const sessionScore = normalizeScoreTo100(session.analysisResult?.overallScore);
+                const sessionScore = Math.round(calculateOverallScore(session));
                 const isHigh = sessionScore >= 80;
                 
                 return (

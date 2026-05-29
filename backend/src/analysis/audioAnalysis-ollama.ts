@@ -20,6 +20,10 @@ interface AudioAnalysisResult {
   analysisType: 'ollama' | 'fallback';
 }
 
+interface AnalyzeAudioOptions {
+  keepFullTranscript?: boolean;
+}
+
 const GROQ_CHAT_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const GROQ_STT_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
 const GROQ_MODEL = process.env.GROQ_AUDIO_MODEL || 'llama-3.1-8b-instant';
@@ -147,10 +151,14 @@ const cleanupWhisperOutput = (stdout: string): string =>
       .join(' ')
   );
 
-const limitTranscript = (transcript: string): string => {
+const limitTranscript = (transcript: string, keepFullTranscript = false): string => {
   const normalized = normalizeWhitespace(transcript);
   if (!normalized) {
     return '';
+  }
+
+  if (keepFullTranscript) {
+    return normalized;
   }
 
   const limitedWords = normalized.split(' ').filter(Boolean).slice(0, MAX_TRANSCRIPT_WORDS).join(' ');
@@ -310,8 +318,12 @@ const buildFallbackFeedback = (wordCount: number, hesitationCount: number, speak
   return feedback.slice(0, 3);
 };
 
-const buildHeuristicAnalysis = (transcript: string, duration: number): AudioAnalysisResult => {
-  const limitedTranscript = limitTranscript(transcript);
+const buildHeuristicAnalysis = (
+  transcript: string,
+  duration: number,
+  keepFullTranscript = false
+): AudioAnalysisResult => {
+  const limitedTranscript = limitTranscript(transcript, keepFullTranscript);
   const wordCount = countWords(limitedTranscript);
   const hesitationMatches =
     limitedTranscript.match(/\b(uh|um|er|euh|hum|like|well|you know|en fait|genre|donc)\b/gi) || [];
@@ -371,9 +383,10 @@ const normalizeAnalysis = (
 async function analyzeWithOllama(
   transcript: string,
   segments: { start: number; end: number; text: string }[],
-  duration: number
+  duration: number,
+  keepFullTranscript = false
 ): Promise<AudioAnalysisResult> {
-  const limitedTranscript = limitTranscript(transcript);
+  const limitedTranscript = limitTranscript(transcript, keepFullTranscript);
 
   try {
     const apiKey = process.env.GROQ_API_KEY;
@@ -423,9 +436,13 @@ async function analyzeWithOllama(
   }
 }
 
-export const analyzeAudio = async (mediaPath: string, duration: number) => {
+export const analyzeAudio = async (
+  mediaPath: string,
+  duration: number,
+  options: AnalyzeAudioOptions = {}
+) => {
   const { text: rawTranscript, segments: rawSegments } = await transcribe(mediaPath);
-  const transcript = limitTranscript(rawTranscript);
+  const transcript = limitTranscript(rawTranscript, options.keepFullTranscript);
 
   if (transcript) {
     await renderTranscriptShowcase(transcript);
@@ -435,7 +452,12 @@ export const analyzeAudio = async (mediaPath: string, duration: number) => {
     throw new Error('[audio] Empty transcript from Groq Whisper. Analysis aborted.');
   }
 
-  const analysis = await analyzeWithOllama(transcript, rawSegments, duration);
+  const analysis = await analyzeWithOllama(
+    transcript,
+    rawSegments,
+    duration,
+    options.keepFullTranscript
+  );
 
   return {
     ...analysis,

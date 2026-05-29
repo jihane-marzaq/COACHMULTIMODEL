@@ -9,6 +9,7 @@ import {
   removeSession,
   getStats,
   createSession_ParentOnly,
+  retryPresentationAnalysis,
 } from '../controllers/sessionController';
 import { authenticate } from '../middleware/auth';
 
@@ -41,6 +42,7 @@ const upload = multer({
 
 router.post('/upload', authenticate, upload.single('media'), uploadSession);
 router.post('/create-parent', authenticate, createSession_ParentOnly);
+router.post('/:sessionId/presentation-analysis/retry', authenticate, retryPresentationAnalysis);
 router.get('/', authenticate, listSessions);
 router.get('/stats', authenticate, getStats);
 router.get('/:sessionId', authenticate, getSession);

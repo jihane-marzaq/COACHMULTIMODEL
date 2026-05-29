@@ -115,7 +115,7 @@ export default function Home() {
               <rect x="14" y="14" width="12" height="12" rx="3" fill="#8B5CF6"/>
               <rect x="6" y="14" width="8" height="8" rx="2" fill="#D8B4FE"/>
             </svg>
-            <span className="logo-text">PrepInterview</span>
+            <span className="logo-text">Aura</span>
           </div>
           
           <div className="nav-links">

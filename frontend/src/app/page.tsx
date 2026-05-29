@@ -24,7 +24,7 @@ export default function Home() {
       <div className="max-w-2xl w-full text-center text-white">
         {/* Logo/Title */}
         <div className="mb-8">
-          <h1 className="text-5xl md:text-6xl font-bold mb-4">PrepInterview</h1>
+          <h1 className="text-5xl md:text-6xl font-bold mb-4">Aura</h1>
           <p className="text-xl md:text-2xl text-blue-100">
             Préparez-vous à vos entretiens avec confiance
           </p>

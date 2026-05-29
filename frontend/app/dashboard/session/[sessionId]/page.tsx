@@ -5,6 +5,7 @@ import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { api, getMediaUrl } from '@/lib/api';
 import axios from 'axios';
+import PresentationAnalysisPanel from '@/components/presentation/PresentationAnalysisPanel';
 import {
   ArrowLeft,
   Loader,
@@ -20,6 +21,7 @@ import {
   AlertCircle,
   TrendingUp,
 } from 'lucide-react';
+import type { PresentationAnalysis } from '@/lib/presentation-analysis';
 
 /* ─────────────────────── Types ─────────────────────── */
 interface AnalysisResult {
@@ -34,6 +36,7 @@ interface AnalysisResult {
   transcript?: string;
   feedback?: string | string[];
   segments?: { start: number; end: number; label: string }[];
+  presentationAnalysis?: PresentationAnalysis;
   postureAnalysis?: {
     postureScore?: number;
     dominantPosture?: string;
@@ -84,7 +87,7 @@ const normalizeScoreTo100 = (score?: number): number => {
   return score <= 10 ? Math.round(score * 10) : Math.round(score);
 };
 
-const RETURN_SESSION_PATH = '/dashboard/session/69ff9aa419502b36e1b66758';
+const RETURN_SESSION_PATH = '/dashboard';
 
 const highlightFillers = (text: string): React.ReactNode => {
   const parts = text.split(FILLERS);
@@ -124,6 +127,7 @@ export default function SessionDetailPage() {
   const [activeTab, setActiveTab] = useState<'analysis' | 'transcript'>('analysis');
   const [scoreAnimated, setScoreAnimated] = useState(false);
   const [waveformData, setWaveformData] = useState<number[]>([]);
+  const [isRetryingPresentation, setIsRetryingPresentation] = useState(false);
 
   const mediaRef = useRef<HTMLVideoElement & HTMLAudioElement>(null);
   const progressBarRef = useRef<HTMLDivElement>(null);
@@ -194,6 +198,11 @@ export default function SessionDetailPage() {
         if (isMounted) {
           setWaveformData(normalized);
         }
+
+        // Close context after use
+        if (audioCtx.state !== 'closed') {
+          await audioCtx.close().catch(() => {});
+        }
       } catch (err) {
         // Keep UI stable when media cannot be fetched/decoded (CORS, private URL, 404, etc.)
         if (controller.signal.aborted) return;
@@ -231,15 +240,26 @@ export default function SessionDetailPage() {
         ? Math.round(a.postureAnalysis.postureScore)
         : null;
     const hasPosture = postureScore !== null;
+    const presentationScore =
+      a.presentationAnalysis && a.presentationAnalysis.status === 'completed'
+        ? Math.round(a.presentationAnalysis.score * 10)
+        : null;
+    const hasPresentation = presentationScore !== null;
     const pace = a.pace ?? a.speakingPace ?? 'normal';
     const paceScore = pace === 'normal' ? 85 : pace === 'fast' ? 62 : 55;
-    const overall = typeof a.overallScore === 'number'
-      ? (a.overallScore <= 10 ? Math.round(a.overallScore * 10) : Math.round(a.overallScore))
-      : (() => {
-          const scoreParts = [voice, confidence, ...(hasClarity ? [clarity] : [])];
-          const total = scoreParts.reduce((sum, value) => sum + value, 0);
-          return Math.round(total / Math.max(1, scoreParts.length));
-        })();
+
+    // Calculate overall score based on components to ensure it includes presentation analysis
+    const overall = (() => {
+      const v = voice;
+      const p = hasPresentation ? presentationScore : v;
+      
+      if (session.mediaType === 'audio') {
+        return Math.round((v + p) / 2);
+      } else {
+        const vid = hasPosture ? postureScore : v;
+        return Math.round((v + p + vid) / 3);
+      }
+    })();
 
     const feedbackRaw = a.feedback;
     const feedbackList: string[] = Array.isArray(feedbackRaw)
@@ -258,10 +278,13 @@ export default function SessionDetailPage() {
       hesitations,
       postureScore,
       hasPosture,
+      presentationScore,
+      hasPresentation,
       pace,
       transcript: a.transcript ?? '',
       feedbackList,
       segments: a.segments ?? [],
+      presentationAnalysis: a.presentationAnalysis ?? null,
     };
   }, [session, duration]);
 
@@ -294,6 +317,21 @@ export default function SessionDetailPage() {
     const pct = (e.clientX - rect.left) / rect.width;
     mediaRef.current.currentTime = pct * (duration || 1);
   }, [duration]);
+
+  const retryPresentationAnalysis = useCallback(async () => {
+    if (!sessionId) return;
+
+    setIsRetryingPresentation(true);
+    try {
+      const response = await api.post(`/sessions/${sessionId}/presentation-analysis/retry`);
+      const data: Session = response.data?.data ?? response.data;
+      setSession(data);
+    } catch (e) {
+      console.error('Failed to retry presentation analysis:', e);
+    } finally {
+      setIsRetryingPresentation(false);
+    }
+  }, [sessionId]);
 
   useEffect(() => {
     const el = mediaRef.current;
@@ -374,10 +412,56 @@ export default function SessionDetailPage() {
   // Calculate overall score from subsessions if parent
   const parentOverallScore = isParentSession
     ? Math.round(
-        session.subSessions!.reduce((sum, s) => sum + normalizeScoreTo100(s.analysisResult?.overallScore), 0) /
-          session.subSessions!.length
+        session.subSessions!.reduce((sum, s) => {
+          const a = s.analysisResult;
+          const voice = normalizeScoreTo100(a.voiceScore);
+          const presentation = a.presentationAnalysis?.status === 'completed' 
+            ? Math.round(a.presentationAnalysis.score * 10) 
+            : voice;
+          
+          if (s.mediaType === 'audio') {
+            return sum + (voice + presentation) / 2;
+          } else {
+            const posture = a.postureAnalysis?.postureScore ? Math.round(a.postureAnalysis.postureScore) : voice;
+            return sum + (voice + presentation + posture) / 3;
+          }
+        }, 0) / session.subSessions!.length
       )
     : analysis?.overall || 0;
+
+  const parentPresentationSummary =
+    isParentSession && session?.subSessions?.length
+      ? (() => {
+          const completedPresentation = session.subSessions
+            .map((subSession) => subSession.analysisResult?.presentationAnalysis)
+            .filter((item): item is PresentationAnalysis => Boolean(item && item.status === 'completed'));
+
+          if (completedPresentation.length === 0) {
+            return null;
+          }
+
+          const average = (values: number[]) =>
+            Math.round(values.reduce((sum, value) => sum + value, 0) / Math.max(1, values.length));
+
+          const topImprovements = Array.from(
+            new Set(completedPresentation.flatMap((item) => item.improvements).filter(Boolean))
+          ).slice(0, 4);
+
+          const topStrengths = Array.from(
+            new Set(completedPresentation.flatMap((item) => item.strengths).filter(Boolean))
+          ).slice(0, 4);
+
+          return {
+            score: average(completedPresentation.map((item) => normalizeScoreTo100(item.score))),
+            vocabularyRichness: average(completedPresentation.map((item) => item.vocabularyRichness)),
+            repetitionScore: average(completedPresentation.map((item) => item.repetitionScore)),
+            sentenceComplexity: average(completedPresentation.map((item) => item.sentenceComplexity)),
+            connectorsUsage: average(completedPresentation.map((item) => item.connectorsUsage)),
+            topImprovements,
+            topStrengths,
+          };
+        })()
+      : null;
 
   /* ─────────── Render ─────────── */
   return (
@@ -453,6 +537,66 @@ export default function SessionDetailPage() {
               </div>
             </div>
 
+            {parentPresentationSummary && (
+              <div className="rounded-[28px] border border-white/8 bg-[#13111C]/80 p-6 backdrop-blur-md">
+                <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs uppercase tracking-[0.22em] text-gray-500">Presentation Analysis</p>
+                    <h2 className="text-2xl font-semibold text-white">Merged AI presentation insights</h2>
+                  </div>
+                  <div className="rounded-full border border-cyan-400/20 bg-cyan-400/10 px-4 py-2 text-sm font-medium text-cyan-100">
+                    {parentPresentationSummary.score}/100
+                  </div>
+                </div>
+
+                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+                  {[
+                    { label: 'Vocabulary richness', value: parentPresentationSummary.vocabularyRichness },
+                    { label: 'Repetition control', value: parentPresentationSummary.repetitionScore },
+                    { label: 'Sentence complexity', value: parentPresentationSummary.sentenceComplexity },
+                    { label: 'Connectors usage', value: parentPresentationSummary.connectorsUsage },
+                  ].map((metric) => (
+                    <div key={metric.label} className="rounded-2xl border border-white/8 bg-white/[0.03] p-4">
+                      <div className="mb-3 flex items-center justify-between">
+                        <span className="text-sm text-gray-300">{metric.label}</span>
+                        <span className="text-sm font-semibold text-white">{metric.value}%</span>
+                      </div>
+                      <div className="h-2 overflow-hidden rounded-full bg-white/8">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-violet-400"
+                          style={{ width: `${metric.value}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="mt-5 grid gap-4 lg:grid-cols-2">
+                  <div className="rounded-2xl border border-emerald-400/12 bg-emerald-400/[0.05] p-5">
+                    <p className="text-xs uppercase tracking-[0.22em] text-emerald-200/70">Top strengths</p>
+                    <div className="mt-3 space-y-2">
+                      {parentPresentationSummary.topStrengths.map((item) => (
+                        <div key={item} className="rounded-xl border border-emerald-400/15 bg-emerald-400/8 px-4 py-3 text-sm text-emerald-50">
+                          {item}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl border border-amber-400/12 bg-amber-400/[0.05] p-5">
+                    <p className="text-xs uppercase tracking-[0.22em] text-amber-200/70">Top improvements</p>
+                    <div className="mt-3 space-y-2">
+                      {parentPresentationSummary.topImprovements.map((item) => (
+                        <div key={item} className="rounded-xl border border-amber-400/15 bg-amber-400/8 px-4 py-3 text-sm text-amber-50">
+                          {item}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Questions/SubSessions */}
             <div>
               <h2 className="text-2xl font-bold mb-4">Interview Questions</h2>
@@ -477,7 +621,22 @@ export default function SessionDetailPage() {
                           </div>
                         </div>
                         <div className="flex-shrink-0 text-right">
-                          <div className="text-3xl font-bold text-white">{normalizeScoreTo100(subSession.analysisResult?.overallScore)}</div>
+                          <div className="text-3xl font-bold text-white">
+                            {(() => {
+                              const a = subSession.analysisResult;
+                              const voice = normalizeScoreTo100(a.voiceScore);
+                              const presentation = a.presentationAnalysis?.status === 'completed' 
+                                ? Math.round(a.presentationAnalysis.score * 10) 
+                                : voice;
+                              
+                              if (subSession.mediaType === 'audio') {
+                                return Math.round((voice + presentation) / 2);
+                              } else {
+                                const posture = a.postureAnalysis?.postureScore ? Math.round(a.postureAnalysis.postureScore) : voice;
+                                return Math.round((voice + presentation + posture) / 3);
+                              }
+                            })()}
+                          </div>
                           <div className="text-xs text-gray-500">/100</div>
                         </div>
                       </div>
@@ -695,6 +854,20 @@ export default function SessionDetailPage() {
             </div>
           </div>
 
+          {analysis?.presentationAnalysis && (
+            <PresentationAnalysisPanel
+              title="Presentation Analysis"
+              analysis={analysis.presentationAnalysis}
+              isLoading={isRetryingPresentation}
+              onRetry={
+                analysis.presentationAnalysis.status === 'failed'
+                  ? retryPresentationAnalysis
+                  : undefined
+              }
+              retryLabel="Retry presentation analysis"
+            />
+          )}
+
         </div>
 
         {/* ═══════════ RIGHT COLUMN ═══════════ */}
@@ -776,6 +949,7 @@ export default function SessionDetailPage() {
                           { label: 'Voice', val: analysis.voice },
                         ...(analysis.hasClarity ? [{ label: 'Clarity', val: analysis.clarity }] : []),
                           ...(isAudio ? [] : (analysis.hasPosture ? [{ label: 'Posture', val: analysis.postureScore }] : [])),
+                          ...(analysis.hasPresentation ? [{ label: 'Analysis', val: analysis.presentationScore }] : []),
                           { label: 'Confidence', val: analysis.confidence },
                           { label: 'Hesitation', val: `${analysis.hesitations}` },
                         ].map(({ label, val }) => (
@@ -800,6 +974,9 @@ export default function SessionDetailPage() {
                         : (analysis.hasPosture
                           ? [{ label: 'Posture', value: analysis.postureScore, color: 'from-fuchsia-500 to-purple-400', suffix: '' }]
                           : [])),
+                      ...(analysis.hasPresentation
+                        ? [{ label: 'Analysis', value: analysis.presentationScore, color: 'from-cyan-400 to-violet-400', suffix: '' }]
+                        : []),
                       { label: 'Pace', value: analysis.paceScore, color: 'from-emerald-500 to-teal-400', suffix: '' },
                       { label: 'Confidence', value: analysis.confidence, color: 'from-amber-500 to-orange-400', suffix: '' },
                       {

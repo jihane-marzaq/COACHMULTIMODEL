@@ -17,8 +17,12 @@ import {
 } from 'lucide-react';
 import { useAuthStore } from '@/context/authStore';
 import apiClient from '@/lib/api';
+import PresentationAnalysisPanel from '@/components/presentation/PresentationAnalysisPanel';
+import type { PresentationAnalysis } from '@/lib/presentation-analysis';
 
 type SessionTrack = 'Interview' | 'Internship' | 'Oral Presentation';
+
+const FREE_PRESENTATION_PROMPT = 'Please introduce and present your topic freely.';
 
 const QUESTIONS_BY_TRACK: Record<SessionTrack, string[]> = {
   Interview: [
@@ -36,11 +40,7 @@ const QUESTIONS_BY_TRACK: Record<SessionTrack, string[]> = {
     'What are your goals for this internship?',
   ],
   'Oral Presentation': [
-    'Please introduce your topic.',
-    'What is the main problem your work addresses?',
-    'What methodology did you use?',
-    'What are your key results?',
-    'What are the limitations and future perspectives?',
+    FREE_PRESENTATION_PROMPT,
   ],
 };
 
@@ -51,6 +51,14 @@ const formatTime = (seconds: number): string => {
 };
 
 const NUM_BARS = 40;
+const UPLOAD_TIMEOUT_MS = 300000;
+
+interface UploadedSessionPayload {
+  _id?: string;
+  analysisResult?: {
+    presentationAnalysis?: PresentationAnalysis;
+  };
+}
 
 export default function AudioRecordPage() {
   const router = useRouter();
@@ -66,6 +74,9 @@ export default function AudioRecordPage() {
   const [uploadedSessionId, setUploadedSessionId] = useState<string | null>(null);
   const [parentSessionId, setParentSessionId] = useState<string | null>(null);
   const [waveform, setWaveform] = useState<number[]>(new Array(NUM_BARS).fill(4));
+  const [latestPresentationAnalysis, setLatestPresentationAnalysis] = useState<PresentationAnalysis | null>(null);
+  const [isRetryingPresentation, setIsRetryingPresentation] = useState(false);
+  const [showPresentationPanel, setShowPresentationPanel] = useState(false);
 
   const blobsRef = useRef<Blob[]>([]);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -78,6 +89,7 @@ export default function AudioRecordPage() {
 
   const questions = useMemo(() => (track ? QUESTIONS_BY_TRACK[track] : []), [track]);
   const currentQuestion = questions[currentIndex] || '';
+  const isPresentationTrack = track === 'Oral Presentation';
   const isLastQuestion = currentIndex === questions.length - 1;
 
   useEffect(() => {
@@ -90,7 +102,10 @@ export default function AudioRecordPage() {
       timerRef.current && clearInterval(timerRef.current);
       animFrameRef.current && cancelAnimationFrame(animFrameRef.current);
       streamRef.current?.getTracks().forEach((t) => t.stop());
-      audioContextRef.current?.close();
+      
+      if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
+        void audioContextRef.current.close().catch(() => {});
+      }
     };
   }, []);
 
@@ -124,6 +139,7 @@ export default function AudioRecordPage() {
     setCanGoNext(false);
     setSeconds(0);
     blobsRef.current = [];
+    setShowPresentationPanel(false);
 
     let stream: MediaStream;
     try {
@@ -197,6 +213,7 @@ export default function AudioRecordPage() {
     }
     setIsUploading(true);
     setError('');
+    setShowPresentationPanel(true);
     try {
       const mimeType = blobsRef.current[0]?.type || 'audio/webm';
       const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
@@ -204,8 +221,10 @@ export default function AudioRecordPage() {
       const duration = Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000));
 
       const formData = new FormData();
-      formData.append('media', audioBlob, `audio-q${currentIndex + 1}-${Date.now()}.${ext}`);
-      formData.append('title', `${track} - Question ${currentIndex + 1}`);
+      const recordingLabel = isPresentationTrack ? 'full-presentation' : `q${currentIndex + 1}`;
+      const sessionTitle = isPresentationTrack ? `${track} - Full Presentation` : `${track} - Question ${currentIndex + 1}`;
+      formData.append('media', audioBlob, `audio-${recordingLabel}-${Date.now()}.${ext}`);
+      formData.append('title', sessionTitle);
       formData.append('description', currentQuestion);
       formData.append('mediaType', 'audio');
       formData.append('duration', String(duration));
@@ -215,9 +234,10 @@ export default function AudioRecordPage() {
 
       const response = await apiClient.post('/sessions/upload', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
-        timeout: 120000,
+        timeout: UPLOAD_TIMEOUT_MS,
       });
 
+      const sessionPayload: UploadedSessionPayload | undefined = response.data?.data;
       const sid =
         response.data?.sessionId ||
         response.data?._id ||
@@ -225,6 +245,7 @@ export default function AudioRecordPage() {
         response.data?.data?.sessionId;
 
       if (sid) setUploadedSessionId(sid);
+      setLatestPresentationAnalysis(sessionPayload?.analysisResult?.presentationAnalysis || null);
       setCanGoNext(true);
     } catch (err: any) {
       if (err.code === 'ECONNABORTED') {
@@ -243,6 +264,9 @@ export default function AudioRecordPage() {
       setCanGoNext(false);
       setSeconds(0);
       setError('');
+      setLatestPresentationAnalysis(null);
+      setUploadedSessionId(null);
+      setShowPresentationPanel(false);
       return;
     }
     router.refresh();
@@ -255,11 +279,17 @@ export default function AudioRecordPage() {
     setCanGoNext(false);
     setSeconds(0);
     setError('');
+    setLatestPresentationAnalysis(null);
+    setUploadedSessionId(null);
+    setShowPresentationPanel(false);
     
     try {
+      const isPresentationSession = t === 'Oral Presentation';
       const response = await apiClient.post('/sessions/create-parent', {
         title: `${t} - Audio Session`,
-        description: `Complete ${t} audio interview session with 5 questions`,
+        description: isPresentationSession
+          ? 'Complete one full free-form audio presentation without interruptions.'
+          : `Complete ${t} audio interview session with 5 questions`,
         mediaType: 'audio',
       });
       const parentId = response.data?.data?._id;
@@ -285,6 +315,28 @@ export default function AudioRecordPage() {
       setError('');
       setIsRecording(false);
       setParentSessionId(null);
+      setLatestPresentationAnalysis(null);
+      setUploadedSessionId(null);
+      setShowPresentationPanel(false);
+    }
+  };
+
+  const retryPresentationAnalysis = async () => {
+    if (!uploadedSessionId) {
+      return;
+    }
+
+    setIsRetryingPresentation(true);
+    setError('');
+
+    try {
+      const response = await apiClient.post(`/sessions/${uploadedSessionId}/presentation-analysis/retry`);
+      const analysis = response.data?.data?.analysisResult?.presentationAnalysis || null;
+      setLatestPresentationAnalysis(analysis);
+    } catch (err: any) {
+      setError(err.response?.data?.message || err.message || 'Failed to retry presentation analysis.');
+    } finally {
+      setIsRetryingPresentation(false);
     }
   };
 
@@ -299,7 +351,7 @@ export default function AudioRecordPage() {
             <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-purple-500 to-cyan-500 flex items-center justify-center shadow-[0_0_15px_rgba(168,85,247,0.5)]">
               <span className="text-sm font-bold text-white">PI</span>
             </div>
-            <span className="text-lg font-bold tracking-wide">PrepInterview</span>
+            <span className="text-lg font-bold tracking-wide">Aura</span>
           </Link>
           <div className="flex items-center gap-4">
             <span className="text-sm text-gray-400 hidden sm:block">Welcome, {user?.fullName || 'User'}</span>
@@ -367,7 +419,7 @@ export default function AudioRecordPage() {
       {/* Main Content */}
       <div className="relative z-10 flex flex-col items-center max-w-4xl text-center w-full px-4">
         <p className="text-gray-400 text-[15px] font-medium mb-6 tracking-widest uppercase">
-          Question {currentIndex + 1} of {questions.length}
+          {isPresentationTrack ? 'Free Presentation' : `Question ${currentIndex + 1} of ${questions.length}`}
         </p>
 
         <h2 className="text-4xl md:text-5xl font-light leading-tight mb-16 text-white drop-shadow-[0_0_20px_rgba(255,255,255,0.15)] max-w-3xl">
@@ -426,7 +478,9 @@ export default function AudioRecordPage() {
               <ArrowRight className="h-5 w-5" />
             </button>
           ) : (
-            <p className="text-gray-600 text-sm">Tap the button to start recording</p>
+            <p className="text-gray-600 text-sm">
+              {isPresentationTrack ? 'Tap the button to record your full presentation in one take' : 'Tap the button to start recording'}
+            </p>
           )}
         </div>
 
@@ -455,8 +509,26 @@ export default function AudioRecordPage() {
         </div>
 
         <p className="text-gray-500 text-sm mt-8 font-medium">
-          Tip: Speak clearly and take your time.
+          {isPresentationTrack
+            ? 'Tip: present your topic freely from introduction to conclusion without stopping.'
+            : 'Tip: Speak clearly and take your time.'}
         </p>
+
+        {showPresentationPanel && (
+          <div className="mt-10 w-full max-w-5xl text-left">
+            <PresentationAnalysisPanel
+              title="Presentation Analysis"
+              analysis={latestPresentationAnalysis}
+              isLoading={isUploading || isRetryingPresentation}
+              onRetry={
+                latestPresentationAnalysis?.status === 'failed' && uploadedSessionId
+                  ? retryPresentationAnalysis
+                  : undefined
+              }
+              retryLabel="Retry presentation insights"
+            />
+          </div>
+        )}
       </div>
 
       <style jsx global>{`

@@ -1,7 +1,7 @@
-# 📋 PrepInterview - Architecture Complète du Projet
+# 📋 Aura - Architecture Complète du Projet
 
 ## 🏗️ Vue d'ensemble du projet
-**PrepInterview** est une plateforme d'entraînement aux entretiens avec analyse IA. Elle permet aux utilisateurs de:
+**Aura** est une plateforme d'entraînement aux entretiens avec analyse IA. Elle permet aux utilisateurs de:
 - Enregistrer des vidéos/audios d'entraînement
 - Recevoir des analyses automatisées (posture, voix, contenu)
 - Voir un historique et des statistiques de performance
@@ -412,7 +412,7 @@ Structure:
 </html>
 
 Metadata:
-- title: "PrepInterview - Master Your Interview Skills"
+- title: "Aura - Master Your Interview Skills"
 - description: "Practice with AI-powered interview feedback"
 ```
 

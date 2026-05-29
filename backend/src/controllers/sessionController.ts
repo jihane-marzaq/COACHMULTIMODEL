@@ -8,21 +8,34 @@ import {
   getSessionStats,
   createParentSession,
   addSubSession,
+  retrySessionPresentationAnalysis,
 } from '../services/sessionService';
 import Session from '../models/Session';
 import fs from 'fs/promises';
 import path from 'path';
 import { analyzeVideoPosture } from '../analysis/videoAnalysis';
 
-const POSTURE_ANALYSIS_TIMEOUT_MS = 25000;
+const DEFAULT_POSTURE_TIMEOUT_MS = Number(process.env.POSTURE_ANALYSIS_TIMEOUT_MS || 90000);
+const MAX_POSTURE_TIMEOUT_MS = Number(process.env.POSTURE_ANALYSIS_MAX_TIMEOUT_MS || 180000);
 
 const withTimeout = async <T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> => {
-  return Promise.race([
-    promise,
-    new Promise<T>((_, reject) => {
-      setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
-    }),
-  ]);
+  let timeoutHandle: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timeoutHandle = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timeoutHandle) clearTimeout(timeoutHandle);
+  }
+};
+
+const computePostureTimeout = (fileSize = 0): number => {
+  // Add 10s per 5MB to avoid timeout on larger videos.
+  const sizeBonusMs = Math.ceil(fileSize / (5 * 1024 * 1024)) * 10000;
+  return Math.min(DEFAULT_POSTURE_TIMEOUT_MS + sizeBonusMs, MAX_POSTURE_TIMEOUT_MS);
 };
 
 export const uploadSession = async (req: AuthenticatedRequest, res: Response) => {
@@ -54,9 +67,11 @@ export const uploadSession = async (req: AuthenticatedRequest, res: Response) =>
         console.log('Analyse posture en cours...');
         const uploadsDir = path.join(process.cwd(), 'uploads');
         const videoPath = path.join(uploadsDir, file.filename);
+        const postureTimeout = computePostureTimeout(file.size);
+        console.log(`Posture timeout configuré à ${postureTimeout}ms (size=${file.size} bytes)`);
         const result = await withTimeout(
           analyzeVideoPosture(videoPath),
-          POSTURE_ANALYSIS_TIMEOUT_MS,
+          postureTimeout,
           'Video posture analysis'
         );
         postureAnalysis = {
@@ -82,7 +97,8 @@ export const uploadSession = async (req: AuthenticatedRequest, res: Response) =>
       mediaType,
       file.filename,
       parseInt(duration) || 0,
-      parentSessionId || undefined
+      parentSessionId || undefined,
+      postureAnalysis
     );
 
     // Add subsession to parent if parentSessionId provided
@@ -216,6 +232,21 @@ export const createSession_ParentOnly = async (req: AuthenticatedRequest, res: R
   } catch (error: any) {
     console.error('Error creating parent session:', error);
     res.status(500).json({ message: error.message || 'Failed to create parent session' });
+  }
+};
+
+export const retryPresentationAnalysis = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { sessionId } = req.params;
+    const session = await retrySessionPresentationAnalysis(sessionId, req.userId || '');
+
+    res.status(200).json({
+      success: true,
+      data: session,
+    });
+  } catch (error: any) {
+    const message = error instanceof Error ? error.message : 'Failed to retry presentation analysis';
+    res.status(400).json({ success: false, message });
   }
 };
 

@@ -141,7 +141,7 @@ export default function AudioRecordPage() {
             <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-amber-400 to-amber-600 flex items-center justify-center shadow-[0_0_20px_rgba(250,204,21,0.7)]">
               <span className="text-sm font-bold text-black">PI</span>
             </div>
-            <span className="text-lg font-semibold text-amber-100">PrepInterview</span>
+            <span className="text-lg font-semibold text-amber-100">Aura</span>
           </Link>
         </div>
         <div className="flex items-center gap-4">

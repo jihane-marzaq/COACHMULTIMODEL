@@ -49,7 +49,7 @@ export default function LoginPage() {
         <div className="bg-white rounded-2xl shadow-2xl p-8">
           {/* Header */}
           <div className="text-center mb-8">
-            <h1 className="text-4xl font-bold text-gray-900 mb-2">PrepInterview</h1>
+            <h1 className="text-4xl font-bold text-gray-900 mb-2">Aura</h1>
             <p className="text-gray-600">Connectez-vous à votre compte</p>
           </div>
 

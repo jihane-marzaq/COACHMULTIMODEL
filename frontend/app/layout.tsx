@@ -15,7 +15,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "PrepInterview - Master Your Interview Skills",
+  title: "Aura - Master Your Interview Skills",
   description: "Practice with AI-powered interview feedback",
 };
 

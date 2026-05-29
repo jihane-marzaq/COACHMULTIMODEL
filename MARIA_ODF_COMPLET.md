@@ -1,4 +1,4 @@
-# RAPPORT DÉTAILLÉ DU PROJET - PrepInterview
+# RAPPORT DÉTAILLÉ DU PROJET - Aura
 ## Application de Préparation aux Entretiens avec Analyse IA
 
 **Date:** 9 mai 2026  
@@ -29,7 +29,7 @@
 ## 1. VUE D'ENSEMBLE DU PROJET
 
 ### 1.1 Objectif principal
-**PrepInterview** est une plateforme web innovante permettant aux utilisateurs de se préparer efficacement aux entretiens d'embauche grâce à l'intelligence artificielle. L'application combine enregistrement multimédia, analyse automatisée et coaching personnalisé.
+**Aura** est une plateforme web innovante permettant aux utilisateurs de se préparer efficacement aux entretiens d'embauche grâce à l'intelligence artificielle. L'application combine enregistrement multimédia, analyse automatisée et coaching personnalisé.
 
 ### 1.2 Problématique résolue
 - Manque de feedback objectif lors de la préparation aux entretiens
@@ -687,7 +687,7 @@ npm run lint     # ESLint checking
 ### 🔍 MODÈLES DE DONNÉES MONGODB
 
 #### **Modèle User (Utilisateur)**
-Le modèle User représente les comptes utilisateurs de la plateforme PrepInterview. Il est conçu pour gérer l'authentification, le profil utilisateur et les informations personnelles de manière sécurisée.
+Le modèle User représente les comptes utilisateurs de la plateforme Aura. Il est conçu pour gérer l'authentification, le profil utilisateur et les informations personnelles de manière sécurisée.
 
 **Caractéristiques principales:**
 - **Champs obligatoires:** `username`, `email`, `password`, `fullName`
@@ -792,7 +792,7 @@ Service de speech-to-text haute précision pour la transcription audio.
 - **Support langues:** Multilingue, détection automatique
 - **Format sortie:** JSON structuré avec timestamps
 
-**Intégration dans PrepInterview:**
+**Intégration dans Aura:**
 - Envoi fichier audio via FormData multipart
 - Récupération transcription textuelle
 - Timestamps pour segmentation analyse
@@ -903,7 +903,7 @@ Gestion des données d'entraînement et statistiques.
 
 ### 🎯 CONCLUSION TECHNIQUE
 
-L'architecture de PrepInterview démontre une intégration sophistiquée de multiples technologies modernes. La migration stratégique d'Ollama local vers Groq API cloud a résolu les problèmes de performance tout en maintenant une sécurité robuste.
+L'architecture de Aura démontre une intégration sophistiquée de multiples technologies modernes. La migration stratégique d'Ollama local vers Groq API cloud a résolu les problèmes de performance tout en maintenant une sécurité robuste.
 
 **Points d'excellence technique:**
 1. **Stack cohérente:** TypeScript end-to-end pour cohérence et robustesse
@@ -924,6 +924,6 @@ Ce projet illustre parfaitement les concepts d'architecture full-stack, d'intég
 
 ---
 
-**© 2026 Équipe PrepInterview - Tous droits réservés**
+**© 2026 Équipe Aura - Tous droits réservés**
 *Projet académique - ENSA Safi - Mini Projet 2*
 *Version: 2.0 - Migration API Cloud Complète*

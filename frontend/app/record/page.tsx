@@ -22,19 +22,26 @@ import {
 } from 'lucide-react';
 import { useAuthStore } from '@/context/authStore';
 import apiClient, { extractData } from '@/lib/api';
+import PresentationAnalysisPanel from '@/components/presentation/PresentationAnalysisPanel';
+import type { PresentationAnalysis } from '@/lib/presentation-analysis';
 
 type FlowStep = 1 | 2 | 3 | 4;
 type SessionTrack = 'Interview' | 'Internship' | 'Oral Presentation';
 
-interface PostureResult {
+const FREE_PRESENTATION_PROMPT = 'Please introduce and present your topic freely.';
+
+interface InterviewQuestionResult {
   question: string;
   postureScore: number;
   dominantPosture: string;
   confidence: number;
   feedback: string;
+  sessionId?: string;
+  presentationAnalysis?: PresentationAnalysis | null;
 }
 
 interface UploadPayload {
+  _id?: string;
   postureAnalysis?: {
     postureScore?: number;
     dominantPosture?: string;
@@ -48,11 +55,13 @@ interface UploadPayload {
       feedback?: string | string[];
       confidence?: number;
     };
+    presentationAnalysis?: PresentationAnalysis;
   };
 }
 
 const AUDIO_REDIRECT_PATH = '/record/audio';
 const VIDEO_BACK_SESSION_PATH = '/dashboard/session/69ff9aa419502b36e1b66758';
+const UPLOAD_TIMEOUT_MS = 300000;
 
 const QUESTIONS_BY_TRACK: Record<SessionTrack, string[]> = {
   Interview: [
@@ -70,11 +79,7 @@ const QUESTIONS_BY_TRACK: Record<SessionTrack, string[]> = {
     'What are your goals for this internship?',
   ],
   'Oral Presentation': [
-    'Please introduce your topic.',
-    'What is the main problem your work addresses?',
-    'What methodology did you use?',
-    'What are your key results?',
-    'What are the limitations and future perspectives?',
+    FREE_PRESENTATION_PROMPT,
   ],
 };
 
@@ -106,8 +111,11 @@ export default function RecordPage() {
   const [step, setStep] = useState<FlowStep>(1);
   const [track, setTrack] = useState<SessionTrack | null>(null);
   const [questionIndex, setQuestionIndex] = useState(0);
-  const [results, setResults] = useState<PostureResult[]>([]);
+  const [results, setResults] = useState<InterviewQuestionResult[]>([]);
   const [parentSessionId, setParentSessionId] = useState<string | null>(null);
+  const [latestPresentationAnalysis, setLatestPresentationAnalysis] = useState<PresentationAnalysis | null>(null);
+  const [activeQuestionSessionId, setActiveQuestionSessionId] = useState<string | null>(null);
+  const [isRetryingPresentation, setIsRetryingPresentation] = useState(false);
 
   const [isRecording, setIsRecording] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -124,6 +132,7 @@ export default function RecordPage() {
 
   const questions = useMemo(() => (track ? QUESTIONS_BY_TRACK[track] : []), [track]);
   const currentQuestion = questions[questionIndex] || '';
+  const isPresentationTrack = track === 'Oral Presentation';
 
   const averagePostureScore = useMemo(() => {
     if (!results.length) return 0;
@@ -203,8 +212,10 @@ export default function RecordPage() {
 
     try {
       const formData = new FormData();
-      formData.append('media', blob, `interview-q${questionIndex + 1}-${Date.now()}.webm`);
-      formData.append('title', `${track} - Question ${questionIndex + 1}`);
+      const recordingLabel = isPresentationTrack ? 'full-presentation' : `q${questionIndex + 1}`;
+      const sessionTitle = isPresentationTrack ? `${track} - Full Presentation` : `${track} - Question ${questionIndex + 1}`;
+      formData.append('media', blob, `interview-${recordingLabel}-${Date.now()}.webm`);
+      formData.append('title', sessionTitle);
       formData.append('description', currentQuestion);
       formData.append('mediaType', 'video');
       formData.append('duration', String(duration));
@@ -214,28 +225,33 @@ export default function RecordPage() {
 
       const response = await apiClient.post('/sessions/upload', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
-        timeout: 120000,
+        timeout: UPLOAD_TIMEOUT_MS,
       });
 
       const payload = extractData<UploadPayload>(response.data);
+      const presentationAnalysis = payload?.analysisResult?.presentationAnalysis ?? null;
       const posture =
         response.data?.postureAnalysis ??
         payload?.postureAnalysis ??
         payload?.analysisResult?.postureAnalysis;
 
-      const nextResult: PostureResult = {
+      const nextResult: InterviewQuestionResult = {
         question: currentQuestion,
         postureScore: clamp(Number(posture?.postureScore ?? 0), 0, 100),
         dominantPosture: String(posture?.dominantPosture ?? 'Unknown'),
         confidence: clamp(Number(posture?.confidence ?? 0), 0, 100),
         feedback: normalizeFeedback(posture?.feedback),
+        sessionId: payload?._id,
+        presentationAnalysis,
       };
 
       setResults((prev) => [...prev, nextResult]);
+      setLatestPresentationAnalysis(presentationAnalysis);
+      setActiveQuestionSessionId(payload?._id || null);
       setCanGoNext(true);
     } catch (err: any) {
       if (err.code === 'ECONNABORTED') {
-        setError('Upload timed out while analysis is running. Please retry this question.');
+        setError('Upload timeout: analysis is still running. Please retry this question.');
         return;
       }
       setError(err.response?.data?.message || err.message || 'Failed to upload this answer.');
@@ -307,12 +323,17 @@ export default function RecordPage() {
     setCanGoNext(false);
     setRecordingSeconds(0);
     setError('');
+    setLatestPresentationAnalysis(null);
+    setActiveQuestionSessionId(null);
 
     // Create parent session
     try {
+      const isPresentationSession = nextTrack === 'Oral Presentation';
       const response = await apiClient.post('/sessions/create-parent', {
         title: `${nextTrack} - Session`,
-        description: `Complete ${nextTrack} interview session with 5 questions`,
+        description: isPresentationSession
+          ? 'Complete one full free-form video presentation without interruptions.'
+          : `Complete ${nextTrack} interview session with 5 questions`,
         mediaType: 'video',
       });
 
@@ -336,6 +357,8 @@ export default function RecordPage() {
       setCanGoNext(false);
       setRecordingSeconds(0);
       setError('');
+      setLatestPresentationAnalysis(null);
+      setActiveQuestionSessionId(null);
       return;
     }
     if (parentSessionId) {
@@ -354,6 +377,36 @@ export default function RecordPage() {
     setCanGoNext(false);
     setRecordingSeconds(0);
     setError('');
+    setLatestPresentationAnalysis(null);
+    setActiveQuestionSessionId(null);
+  };
+
+  const retryPresentationAnalysis = async () => {
+    if (!activeQuestionSessionId) {
+      return;
+    }
+
+    setIsRetryingPresentation(true);
+    setError('');
+
+    try {
+      const response = await apiClient.post(`/sessions/${activeQuestionSessionId}/presentation-analysis/retry`);
+      const refreshedAnalysis: PresentationAnalysis | null =
+        response.data?.data?.analysisResult?.presentationAnalysis || null;
+
+      setLatestPresentationAnalysis(refreshedAnalysis);
+      setResults((prev) =>
+        prev.map((result) =>
+          result.sessionId === activeQuestionSessionId
+            ? { ...result, presentationAnalysis: refreshedAnalysis }
+            : result
+        )
+      );
+    } catch (err: any) {
+      setError(err.response?.data?.message || err.message || 'Failed to retry presentation analysis.');
+    } finally {
+      setIsRetryingPresentation(false);
+    }
   };
 
   if (!token) return null;
@@ -385,13 +438,17 @@ export default function RecordPage() {
             <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-10 items-start">
                <section className="pt-6 px-1">
                   <div className="mb-4 flex items-center justify-between text-xl">
-                    <span className="text-white/90 font-semibold">Question {questionIndex + 1} of {questions.length}</span>
-                    <span className="text-white/70">{Math.round(((questionIndex + 1) / Math.max(1, questions.length)) * 100)}%</span>
+                    <span className="text-white/90 font-semibold">
+                      {isPresentationTrack ? 'Free Presentation' : `Question ${questionIndex + 1} of ${questions.length}`}
+                    </span>
+                    <span className="text-white/70">
+                      {isPresentationTrack ? 'One take' : `${Math.round(((questionIndex + 1) / Math.max(1, questions.length)) * 100)}%`}
+                    </span>
                   </div>
                   <div className="h-[5px] w-full rounded-full bg-white/10 mb-7">
                     <div
                       className="h-full rounded-full bg-gradient-to-r from-purple-400 to-indigo-400 transition-all duration-500"
-                      style={{ width: `${((questionIndex + 1) / Math.max(1, questions.length)) * 100}%` }}
+                      style={{ width: `${isPresentationTrack ? 100 : ((questionIndex + 1) / Math.max(1, questions.length)) * 100}%` }}
                     />
                   </div>
 
@@ -417,7 +474,11 @@ export default function RecordPage() {
                         <ArrowRight className="h-5 w-5" />
                       </button>
                     ) : (
-                      <p className="text-gray-400 text-lg">Record your answer, then continue to the next question.</p>
+                      <p className="text-gray-400 text-lg">
+                        {isPresentationTrack
+                          ? 'Record your full presentation in one continuous take, then review the final analysis.'
+                          : 'Record your answer, then continue to the next question.'}
+                      </p>
                     )}
                   </div>
 
@@ -427,7 +488,11 @@ export default function RecordPage() {
                     </div>
                   )}
 
-                  <p className="text-gray-300 text-xl mt-10 font-medium">Tip: keep eye contact with the camera and speak clearly.</p>
+                  <p className="text-gray-300 text-xl mt-10 font-medium">
+                    {isPresentationTrack
+                      ? 'Tip: present your topic freely from introduction to conclusion without interruption.'
+                      : 'Tip: keep eye contact with the camera and speak clearly.'}
+                  </p>
                </section>
 
                <section className="rounded-3xl border border-white/15 bg-[linear-gradient(160deg,rgba(255,255,255,0.08),rgba(255,255,255,0.03))] backdrop-blur-xl p-5 md:p-6">
@@ -492,6 +557,22 @@ export default function RecordPage() {
                   <p className="text-center text-gray-300 font-mono mt-3">REC: {formatTime(recordingSeconds)}</p>
                </section>
             </div>
+
+            {(isUploading || isRetryingPresentation || latestPresentationAnalysis) && (
+              <div className="max-w-7xl mx-auto mt-10">
+                <PresentationAnalysisPanel
+                  title="Presentation Analysis"
+                  analysis={latestPresentationAnalysis}
+                  isLoading={isUploading || isRetryingPresentation}
+                  onRetry={
+                    latestPresentationAnalysis?.status === 'failed' && activeQuestionSessionId
+                      ? retryPresentationAnalysis
+                      : undefined
+                  }
+                  retryLabel="Retry AI presentation analysis"
+                />
+              </div>
+            )}
          </div>
 
          <style jsx global>{`
@@ -527,7 +608,7 @@ export default function RecordPage() {
             <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-purple-500 to-cyan-500 flex items-center justify-center shadow-[0_0_15px_rgba(168,85,247,0.5)]">
               <span className="text-sm font-bold text-white">PI</span>
             </div>
-            <span className="text-lg font-bold text-white tracking-wide">PrepInterview</span>
+            <span className="text-lg font-bold text-white tracking-wide">Aura</span>
           </Link>
         </div>
         <div className="flex items-center gap-4">
